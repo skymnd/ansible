@@ -1,6 +1,7 @@
 ---
 - name: Update host and deploy a Compose project
   hosts: all
+  become: true
   gather_facts: true
 
   vars:
@@ -10,40 +11,13 @@
     deploy_rollback_service: ""
 
   tasks:
-    - name: Check deployment directory exists
-      ansible.builtin.stat:
-        path: "{{ deploy_path }}"
-      register: deploy_path_stat
-
-    - name: Check deployment directory is writable by deploy
-      ansible.builtin.command:
-        argv:
-          - /usr/bin/test
-          - -w
-          - "{{ deploy_path }}"
-      register: deploy_path_writable
-      changed_when: false
-      when: deploy_path_stat.stat.isdir | default(false)
-
-    - name: Require deployment directory to exist
-      ansible.builtin.assert:
-        that:
-          - deploy_path_stat.stat.exists
-          - deploy_path_stat.stat.isdir
-          - (deploy_path_writable.rc | default(1)) == 0
-        fail_msg: >-
-          {{ deploy_path }} must exist as a directory and be writable by {{ deploy_user }}.
-          Set it up with setup-deploy-user.sh before deploying.
-
     - name: Upgrade installed OS packages
-      become: true
       ansible.builtin.apt:
         update_cache: true
         cache_valid_time: 3600
         upgrade: dist
 
     - name: Install Git and curl
-      become: true
       ansible.builtin.apt:
         name:
           - git
@@ -194,6 +168,8 @@
         - name: Write Compose override using previously running image IDs
           ansible.builtin.copy:
             dest: "{{ deploy_path }}/.rollback-compose.json"
+            owner: root
+            group: root
             mode: "0600"
             content: >-
               {"services":{

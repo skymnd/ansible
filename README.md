@@ -22,12 +22,6 @@ Each consuming repository needs the secrets `SSH_PRIVATE_KEY` and
 `ssh_private_key_passphrase`. Gitea must allow that repository's Actions token
 to read this central repository when it is private.
 
-For VM, run `helper-scripts/setup-deploy-user.sh
-/path/to/gitea-deploy.pub /home/md/<service>` to prepare the deployment
-directory for the `deploy` user. The directory must exist and be writable by
-`deploy`; the playbook runs Git, Docker Compose, and health checks without
-privilege escalation. Only package upgrade and installation tasks use sudo.
-
 Set `rollback_service` to a Compose service name to capture only that service's
 container image for rollback. Leave it empty to capture all services in the
 Compose project. Containers from other Compose projects on the same host are
