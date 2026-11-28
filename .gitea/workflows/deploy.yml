@@ -1,0 +1,119 @@
+name: Ansible deployment
+
+on:
+  workflow_call:
+    inputs:
+      deploy_host:
+        description: SSH hostname or IP of the target host
+        required: true
+        type: string
+      deploy_path:
+        description: Checkout and Compose project directory on the target
+        required: true
+        type: string
+      deploy_repository:
+        description: Git URL; {HOMELAB_DOMAIN} is replaced from the target .env when present
+        required: true
+        type: string
+      deploy_branch:
+        description: Git branch to deploy
+        required: false
+        default: main
+        type: string
+      deploy_user:
+        description: SSH and checkout user
+        required: false
+        default: deploy
+        type: string
+      health_urls:
+        description: Comma-separated HTTP(S) health URLs; {HOMELAB_DOMAIN} is replaced from the target .env
+        required: true
+        type: string
+      health_delay:
+        description: Seconds to wait after starting Compose before health checks
+        required: false
+        default: 45
+        type: number
+      rollback_service:
+        description: Optional Compose service name to capture for rollback; empty captures this project’s services
+        required: false
+        default: ""
+        type: string
+    secrets:
+      ssh_private_key:
+        required: true
+      deploy_known_hosts:
+        required: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out central Ansible repository
+        uses: actions/checkout@v4
+        with:
+          repository: home/ansible
+          ref: main
+          token: ${{ secrets.GITEA_TOKEN }}
+
+      - name: Install Ansible
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ansible
+
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.ssh_private_key }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.deploy_known_hosts }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Prepare deployment variables
+        env:
+          DEPLOY_HOST: ${{ inputs.deploy_host }}
+          DEPLOY_PATH: ${{ inputs.deploy_path }}
+          DEPLOY_REPOSITORY: ${{ inputs.deploy_repository }}
+          DEPLOY_BRANCH: ${{ inputs.deploy_branch }}
+          DEPLOY_USER: ${{ inputs.deploy_user }}
+          DEPLOY_HEALTH_URLS: ${{ inputs.health_urls }}
+          DEPLOY_HEALTH_DELAY: ${{ inputs.health_delay }}
+          DEPLOY_ROLLBACK_SERVICE: ${{ inputs.rollback_service }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          names = {
+              "deploy_host": "DEPLOY_HOST",
+              "deploy_path": "DEPLOY_PATH",
+              "deploy_repository": "DEPLOY_REPOSITORY",
+              "deploy_branch": "DEPLOY_BRANCH",
+              "deploy_user": "DEPLOY_USER",
+              "deploy_health_urls": "DEPLOY_HEALTH_URLS",
+              "deploy_health_delay": "DEPLOY_HEALTH_DELAY",
+              "deploy_rollback_service": "DEPLOY_ROLLBACK_SERVICE",
+          }
+          values = {key: os.environ[name] for key, name in names.items()}
+          if not values["deploy_host"]:
+              raise SystemExit("deploy_host input is required")
+          if not values["deploy_health_urls"].strip():
+              raise SystemExit("health_urls input is required")
+          Path(os.environ["RUNNER_TEMP"], "deploy-vars.json").write_text(
+              json.dumps(values), encoding="utf-8"
+          )
+          PY
+
+      - name: Run deployment playbook
+        env:
+          DEPLOY_HOST: ${{ inputs.deploy_host }}
+          DEPLOY_USER: ${{ inputs.deploy_user }}
+        run: |
+          ansible-playbook ansible/playbooks/deploy.yml \
+            --inventory "${DEPLOY_HOST}," \
+            --user "$DEPLOY_USER" \
+            --extra-vars "@${RUNNER_TEMP}/deploy-vars.json"

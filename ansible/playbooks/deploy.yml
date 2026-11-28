@@ -1,0 +1,229 @@
+---
+- name: Update host and deploy a Compose project
+  hosts: all
+  become: true
+  gather_facts: true
+
+  vars:
+    deploy_user: deploy
+    deploy_branch: main
+    deploy_health_delay: 45
+    deploy_rollback_service: ""
+
+  tasks:
+    - name: Upgrade installed OS packages
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+        upgrade: dist
+
+    - name: Install Git and curl
+      ansible.builtin.apt:
+        name:
+          - git
+          - curl
+        state: present
+
+    - name: Create deployment directory
+      ansible.builtin.file:
+        path: "{{ deploy_path }}"
+        state: directory
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0755"
+
+    - name: Check for a project .env file
+      ansible.builtin.stat:
+        path: "{{ deploy_path }}/.env"
+      register: deploy_env_file_stat
+
+    - name: Read project .env file
+      ansible.builtin.slurp:
+        src: "{{ deploy_path }}/.env"
+      register: deploy_env_file
+      when: deploy_env_file_stat.stat.exists
+
+    - name: Check whether domain substitution is requested
+      ansible.builtin.set_fact:
+        deploy_needs_homelab_domain: >-
+          {{ '{HOMELAB_DOMAIN}' in deploy_repository or '{HOMELAB_DOMAIN}' in deploy_health_urls }}
+
+    - name: Require HOMELAB_DOMAIN when a URL uses the substitution token
+      ansible.builtin.assert:
+        that:
+          - deploy_env_file_stat.stat.exists
+          - (deploy_env_file.content | default('') | b64decode) is search('(?m)^HOMELAB_DOMAIN=.+$')
+        fail_msg: >-
+          A URL uses {HOMELAB_DOMAIN}, but HOMELAB_DOMAIN could not be read from
+          {{ deploy_path }}/.env.
+      when: deploy_needs_homelab_domain
+
+    - name: Read HOMELAB_DOMAIN from project .env
+      ansible.builtin.set_fact:
+        homelab_domain: >-
+          {{ (deploy_env_file.content | b64decode | regex_findall('(?m)^HOMELAB_DOMAIN=(.*)$') | first | trim) | regex_replace('^"|"$', '') }}
+      when: deploy_needs_homelab_domain
+
+    - name: Resolve deployment repository URL
+      ansible.builtin.set_fact:
+        deploy_repository_resolved: "{{ deploy_repository | replace('{HOMELAB_DOMAIN}', homelab_domain | default('')) }}"
+
+    - name: Resolve health check URLs
+      ansible.builtin.set_fact:
+        deploy_health_urls_resolved: "{{ deploy_health_urls | replace('{HOMELAB_DOMAIN}', homelab_domain | default('')) }}"
+
+    - name: Record currently running Compose image IDs for rollback
+      ansible.builtin.shell: |
+        set -o pipefail
+        if [ -f docker-compose.yml ] || [ -f compose.yml ] || [ -f compose.yaml ] || [ -f docker-compose.yaml ]; then
+          if [ -n "$DEPLOY_ROLLBACK_SERVICE" ]; then
+            docker compose ps -q "$DEPLOY_ROLLBACK_SERVICE"
+          else
+            docker compose ps -q
+          fi | while read -r container; do
+            [ -n "$container" ] || continue
+            service=$(docker inspect --format "{{ '{{' }} index .Config.Labels \"com.docker.compose.service\" {{ '}}' }}" "$container")
+            image=$(docker inspect --format "{{ '{{' }}.Image{{ '}}' }}" "$container")
+            printf '%s\t%s\n' "$service" "$image"
+          done
+        fi
+      args:
+        chdir: "{{ deploy_path }}"
+        executable: /bin/bash
+      environment:
+        DEPLOY_ROLLBACK_SERVICE: "{{ deploy_rollback_service }}"
+      register: previous_images
+      changed_when: false
+
+    - name: Record deployed Git revision for rollback
+      ansible.builtin.command:
+        argv:
+          - git
+          - rev-parse
+          - HEAD
+      args:
+        chdir: "{{ deploy_path }}"
+      register: previous_revision
+      changed_when: false
+      failed_when: false
+
+    - name: Clone or update deployment repository
+      ansible.builtin.git:
+        repo: "{{ deploy_repository_resolved }}"
+        dest: "{{ deploy_path }}"
+        version: "{{ deploy_branch }}"
+        update: true
+        force: true
+      environment:
+        GIT_CONFIG_COUNT: "1"
+        GIT_CONFIG_KEY_0: safe.directory
+        GIT_CONFIG_VALUE_0: "{{ deploy_path }}"
+
+    - name: Pull images and deploy with rollback on failure
+      block:
+        - name: Pull latest Compose images
+          ansible.builtin.command:
+            argv:
+              - docker
+              - compose
+              - pull
+          args:
+            chdir: "{{ deploy_path }}"
+          changed_when: true
+
+        - name: Start or update Compose services
+          ansible.builtin.command:
+            argv:
+              - docker
+              - compose
+              - up
+              - --detach
+              - --remove-orphans
+          args:
+            chdir: "{{ deploy_path }}"
+          changed_when: true
+
+        - name: Wait for services to start
+          ansible.builtin.pause:
+            seconds: "{{ deploy_health_delay | int }}"
+
+        - name: Check configured health URLs
+          ansible.builtin.uri:
+            url: "{{ item }}"
+            method: GET
+            status_code: 200
+            return_content: false
+          loop: "{{ deploy_health_urls_resolved.split(',') | map('trim') | reject('equalto', '') | list }}"
+          register: deploy_health_checks
+          retries: 12
+          delay: 10
+          until: deploy_health_checks.status is defined and deploy_health_checks.status == 200
+
+      rescue:
+        - name: Restore previous repository revision
+          ansible.builtin.command:
+            argv:
+              - git
+              - checkout
+              - --force
+              - "{{ previous_revision.stdout }}"
+          args:
+            chdir: "{{ deploy_path }}"
+          when:
+            - previous_revision is not skipped
+            - previous_revision.rc == 0
+
+        - name: Write Compose override using previously running image IDs
+          ansible.builtin.copy:
+            dest: "{{ deploy_path }}/.rollback-compose.json"
+            owner: root
+            group: root
+            mode: "0600"
+            content: >-
+              {"services":{
+              {% for row in previous_images.stdout_lines %}
+              {% set fields = row.split('\t') %}
+              "{{ fields[0] }}":{"image":"{{ fields[1] }}"}{% if not loop.last %},{% endif %}
+              {% endfor %}
+              }}
+          when: previous_images.stdout_lines | length > 0
+
+        - name: Restore previously running containers
+          ansible.builtin.command:
+            argv:
+              - docker
+              - compose
+              - -f
+              - docker-compose.yml
+              - -f
+              - .rollback-compose.json
+              - up
+              - --detach
+              - --remove-orphans
+              - --pull
+              - never
+          args:
+            chdir: "{{ deploy_path }}"
+          when: previous_images.stdout_lines | length > 0
+
+        - name: Report failed deployment after rollback attempt
+          ansible.builtin.fail:
+            msg: >-
+              Deployment or health checks failed. A rollback to the previous
+              repository revision and captured image IDs was attempted when a
+              prior deployment existed. Inspect the Compose logs on the host.
+
+      always:
+        - name: Remove temporary rollback override
+          ansible.builtin.file:
+            path: "{{ deploy_path }}/.rollback-compose.json"
+            state: absent
+
+    - name: Remove unused Docker images after successful health checks
+      ansible.builtin.command:
+        argv:
+          - docker
+          - image
+          - prune
+          - --force
+      changed_when: true
