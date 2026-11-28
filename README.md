@@ -16,9 +16,11 @@ before cloning or checking health. This lets consumers use their own domain
 without duplicating it in Gitea variables.
 
 Each consuming repository needs the secrets `SSH_PRIVATE_KEY` and
-`DEPLOY_KNOWN_HOSTS`. Pass them to the reusable workflow as `ssh_private_key`
-and `deploy_known_hosts`. Gitea must allow that repository's Actions token to
-read this central repository when it is private.
+`DEPLOY_KNOWN_HOSTS`. If the private key is encrypted, also set
+`SSH_PRIVATE_KEY_PASSPHRASE`. Pass them to the reusable workflow as
+`ssh_private_key`, `deploy_known_hosts`, and (when needed)
+`ssh_private_key_passphrase`. Gitea must allow that repository's Actions token
+to read this central repository when it is private.
 
 Set `rollback_service` to a Compose service name to capture only that service's
 container image for rollback. Leave it empty to capture all services in the

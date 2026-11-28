@@ -44,6 +44,8 @@ on:
         required: true
       deploy_known_hosts:
         required: true
+      ssh_private_key_passphrase:
+        required: false
 
 jobs:
   deploy:
@@ -64,6 +66,7 @@ jobs:
       - name: Configure SSH
         env:
           SSH_PRIVATE_KEY: ${{ secrets.ssh_private_key }}
+          SSH_PRIVATE_KEY_PASSPHRASE: ${{ secrets.ssh_private_key_passphrase }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.deploy_known_hosts }}
         run: |
           install -d -m 700 ~/.ssh
@@ -71,6 +74,19 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
+          if [ -n "$SSH_PRIVATE_KEY_PASSPHRASE" ]; then
+            cat > "$RUNNER_TEMP/ssh-askpass" <<'EOF'
+          #!/bin/sh
+          printf '%s\n' "$SSH_PRIVATE_KEY_PASSPHRASE"
+          EOF
+            chmod 700 "$RUNNER_TEMP/ssh-askpass"
+            export SSH_ASKPASS="$RUNNER_TEMP/ssh-askpass"
+            export SSH_ASKPASS_REQUIRE=force
+            export DISPLAY=:0
+            eval "$(ssh-agent -s)"
+            ssh-add ~/.ssh/id_ed25519 < /dev/null
+            printf 'SSH_AUTH_SOCK=%s\nSSH_AGENT_PID=%s\n' "$SSH_AUTH_SOCK" "$SSH_AGENT_PID" >> "$GITHUB_ENV"
+          fi
 
       - name: Prepare deployment variables
         env:
