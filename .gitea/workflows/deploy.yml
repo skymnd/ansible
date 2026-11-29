@@ -52,7 +52,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out central Ansible repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: home/ansible
           ref: main
