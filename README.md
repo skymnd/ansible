@@ -10,6 +10,12 @@ upgrade installed packages without deploying a Compose project. It accepts a
 deployment workflow. The target needs Python 3 and a `deploy` user with
 passwordless sudo access.
 
+For Proxmox community-script LXCs that also need their installed application
+updated with `sudo update`, call
+`home/ansible/.gitea/workflows/patch-and-update-lxc.yml@main`. It takes a
+`patch_host` input, connects as `deploy`, upgrades APT packages, and then runs
+`sudo update` on the LXC.
+
 Consuming repositories call
 `home/ansible/.gitea/workflows/deploy.yml@main` from a Gitea workflow job and
 provide the target host, checkout path, Git URL, branch, health URLs, and SSH
