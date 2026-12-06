@@ -1,0 +1,12 @@
+---
+- name: Patch Debian or Ubuntu operating system
+  hosts: all
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Update APT package cache and upgrade installed packages
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+        upgrade: dist

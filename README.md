@@ -3,6 +3,13 @@
 This repository provides a reusable Gitea Actions workflow and Ansible playbook
 for updating a Debian or Ubuntu host and deploying a Compose project.
 
+Repositories can also call
+`home/ansible/.gitea/workflows/patch-os.yml@main` to update the APT cache and
+upgrade installed packages without deploying a Compose project. It accepts a
+`patch_host` input and connects as `deploy`, using the same SSH secrets as the
+deployment workflow. The target needs Python 3 and a `deploy` user with
+passwordless sudo access.
+
 Consuming repositories call
 `home/ansible/.gitea/workflows/deploy.yml@main` from a Gitea workflow job and
 provide the target host, checkout path, Git URL, branch, health URLs, and SSH
