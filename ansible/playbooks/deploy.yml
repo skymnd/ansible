@@ -217,5 +217,6 @@
           - docker
           - image
           - prune
+          - --all
           - --force
       changed_when: true

@@ -21,7 +21,8 @@ Consuming repositories call
 provide the target host, checkout path, Git URL, branch, health URLs, and SSH
 credentials. The playbook upgrades OS packages, updates the checkout, pulls and
 starts Compose services, checks health URLs, attempts rollback on failure, and
-prunes unused images after success.
+prunes all unused images (`docker image prune --all`) after success, including
+older tagged versions that no container uses.
 
 The deploy repository and health URLs may contain `{HOMELAB_DOMAIN}`. When used,
 the playbook reads `HOMELAB_DOMAIN` from `<deploy_path>/.env` and substitutes it
