@@ -40,3 +40,8 @@ Set `rollback_service` to a Compose service name to capture only that service's
 container image for rollback. Leave it empty to capture all services in the
 Compose project. Containers from other Compose projects on the same host are
 not included.
+
+## Failure notifications
+The deploy, `patch-os` and `patch-and-update-lxc` workflows send a message to
+an ntfy topic when a run fails. The `ntfy_url` input (the full topic URL) and
+the `ntfy_token` secret are required.

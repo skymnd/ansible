@@ -7,6 +7,10 @@ on:
         description: SSH hostname or IP of the LXC
         required: true
         type: string
+      ntfy_url:
+        description: ntfy topic URL to notify when the run fails
+        required: true
+        type: string
     secrets:
       ssh_private_key:
         required: true
@@ -14,7 +18,8 @@ on:
         required: true
       ssh_private_key_passphrase:
         required: false
-
+      ntfy_token:
+        required: true
 jobs:
   update:
     runs-on: ubuntu-latest
@@ -63,3 +68,29 @@ jobs:
           ansible-playbook ansible/playbooks/patch-and-update-lxc.yml \
             --inventory "${PATCH_HOST}," \
             --user deploy
+  notify-failure:
+    needs: update
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify ntfy
+        env:
+          NTFY_URL: ${{ inputs.ntfy_url }}
+          NTFY_TOKEN: ${{ secrets.ntfy_token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW: ${{ github.workflow }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$NTFY_URL" ] || [ -z "$NTFY_TOKEN" ]; then
+            echo "ntfy_url and ntfy_token are required to send a failure notification" >&2
+            exit 1
+          fi
+          curl -fsS --max-time 20 --retry 3 \
+            -H "Authorization: Bearer ${NTFY_TOKEN}" \
+            -H "Title: ${REPO}: ${WORKFLOW} failed" \
+            -H "Priority: high" \
+            -H "Tags: rotating_light" \
+            -H "Click: ${RUN_URL}" \
+            -d "Run on ${REF_NAME} failed. ${RUN_URL}" \
+            "$NTFY_URL"
