@@ -130,6 +130,7 @@
               - compose
               - up
               - --detach
+              - --force-recreate
               - --remove-orphans
           args:
             chdir: "{{ deploy_path }}"
